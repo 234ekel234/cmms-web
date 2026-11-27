@@ -469,14 +469,15 @@ function RequestCard({
             ))
           )}
           <StagedFiles files={commentFiles} onRemove={(i) => setCommentFiles((prev) => prev.filter((_, j) => j !== i))} />
-          <div className="flex gap-2 items-end mt-1">
+          {/* Full width on a phone, buttons beneath — as the job thread does. */}
+          <div className="flex flex-wrap sm:flex-nowrap gap-2 items-end mt-1">
             <textarea
               value={commentText}
               onChange={(e) => setCommentText(e.target.value)}
               placeholder="Add a comment…"
               aria-label="Comment"
-              rows={1}
-              className="flex-1 border border-[var(--tu-border)] rounded-lg px-3 py-2 text-[13px] resize-none focus:outline-none focus:ring-2 focus:ring-[var(--tu-text-brand)] max-h-20"
+              rows={2}
+              className="basis-full sm:basis-0 sm:flex-1 min-w-0 border border-[var(--tu-border)] rounded-lg px-3 py-2 text-[13px] resize-none focus:outline-none focus:ring-2 focus:ring-[var(--tu-text-brand)] max-h-20"
             />
             <input
               ref={commentFileRef}

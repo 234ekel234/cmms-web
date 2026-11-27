@@ -197,17 +197,24 @@ export default function ProgressThread({
           </label>
         )}
 
-        <div className="flex gap-2 items-start">
+        {/* On a phone the box takes the whole width and the buttons sit under
+            it; beside two buttons it was a column a word wide. */}
+        <div className="flex flex-wrap sm:flex-nowrap gap-2 items-start">
           <textarea
-            className={`flex-1 border border-[var(--tu-border)] rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--tu-text-brand)]${internal ? " tu-internal-input" : ""}`}
-            rows={2}
+            className={`basis-full sm:basis-0 sm:flex-1 min-w-0 border border-[var(--tu-border)] rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--tu-text-brand)]${internal ? " tu-internal-input" : ""}`}
+            rows={3}
             value={text}
             onChange={(ev) => onTextChange(ev.target.value)}
             placeholder={internal ? "A note for staff only — the client won't see it" : "What was found, what was done…"}
             aria-label={internal ? "Internal note" : "Update"}
             // Enter posts; Shift+Enter starts a new line, since these run long.
+            // Not on a touch screen: a phone keyboard has no Shift+Enter, so
+            // there Enter is a new line and the Post button posts.
             onKeyDown={(ev) => {
-              if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); if (canPost) onPost(); }
+              if (ev.key !== "Enter" || ev.shiftKey) return;
+              if (typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches) return;
+              ev.preventDefault();
+              if (canPost) onPost();
             }}
           />
           <input
@@ -225,7 +232,7 @@ export default function ProgressThread({
           <button
             onClick={onPost}
             disabled={!canPost}
-            className="px-4 py-2 text-sm text-white bg-[var(--tu-fill-brand)] rounded-lg hover:bg-[var(--tu-fill-brand-strong)] disabled:opacity-50 cursor-pointer"
+            className="ml-auto sm:ml-0 px-4 py-2 min-h-[40px] text-sm text-white bg-[var(--tu-fill-brand)] rounded-lg hover:bg-[var(--tu-fill-brand-strong)] disabled:opacity-50 cursor-pointer"
             style={{ whiteSpace: "nowrap" }}
           >
             {posting ? "Posting…" : internal ? "Post internal note" : "Post"}
