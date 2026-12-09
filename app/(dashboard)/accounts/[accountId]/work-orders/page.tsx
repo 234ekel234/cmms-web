@@ -7,7 +7,11 @@ import api, { getServerClockOffset } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
 import WorkOrderCalendar from "@/components/WorkOrderCalendar";
 import StatusPipeline from "@/components/StatusPipeline";
-import { WORK_ORDER_CATEGORIES } from "@/lib/workOrderCategories";
+import CategorySelect from "@/components/CategorySelect";
+import AssigneeList from "@/components/AssigneeList";
+import ReportPhotoPicker from "@/components/ReportPhotoPicker";
+import { shrinkPhoto } from "@/lib/reportPhotos";
+import type { RosterPerson } from "@/lib/assignments";
 import EmptyState from "@/components/EmptyState";
 import WorkOrderFilters from "@/components/WorkOrderFilters";
 import WorkOrderQueue from "@/components/WorkOrderQueue";
@@ -60,7 +64,7 @@ type WorkOrder = StageFacts & {
   acceptedAt?: string | null;
 };
 
-type AccountEmployee = { id: string; name: string; position: string | null };
+type AccountEmployee = RosterPerson;
 
 const PRIORITY_CONFIG: Record<WorkOrderPriority, { label: string; cls: string }> = {
   LOW:      { label: "Low",      cls: "tu-badge tu-badge-neutral" },
@@ -230,6 +234,10 @@ export default function WorkOrdersPage() {
   const [formError, setFormError] = useState("");
   // The job was created but someone on the form could not be assigned.
   const [createWarning, setCreateWarning] = useState("");
+  // Photos picked on the New Work Order form, sent with it; the server makes
+  // them the job's first update, so they sit in the thread with who took them
+  // and when, as the client request form's do.
+  const [formPhotos, setFormPhotos] = useState<File[]>([]);
 
   // Inline employee assignment (modal opened from a work-order row)
   const [assigningOrder, setAssigningOrder] = useState<WorkOrder | null>(null);
@@ -356,7 +364,7 @@ export default function WorkOrdersPage() {
     setFormError("");
     setSaving(true);
     try {
-      const res = await api.post(`/accounts/${accountId}/work-orders`, {
+      const details = {
         title: form.title.trim(),
         description: form.description.trim() || null,
         assetId: form.assetId || null,
@@ -370,7 +378,18 @@ export default function WorkOrdersPage() {
         isSpecialProject: form.isSpecialProject,
         isBreakdown: form.isBreakdown,
         ...(link ? { ...link, label: undefined } : {}),
-      });
+      };
+      // With photos, one multipart request: the details as JSON, each picture
+      // under `photos`. The server makes them the job's first update — sent with
+      // the job because a technician cannot post to a fault report once it exists.
+      let payload: FormData | typeof details = details;
+      if (formPhotos.length > 0) {
+        const body = new FormData();
+        body.append("data", JSON.stringify(details));
+        for (const p of await Promise.all(formPhotos.map(shrinkPhoto))) body.append("photos", p, p.name);
+        payload = body;
+      }
+      const res = await api.post(`/accounts/${accountId}/work-orders`, payload);
       // The create response includes `asset` only, so the relations the card
       // renders have to be defaulted rather than left undefined — a brand new
       // order genuinely has neither, but the card still reads `.length`.
@@ -383,9 +402,13 @@ export default function WorkOrdersPage() {
           failed.push(employees.find((e) => e.id === employeeId)?.name ?? "someone");
         }
       }
-      setCreateWarning(failed.length
-        ? `“${res.data.title}” was created, but ${failed.join(", ")} couldn't be assigned. Assign them from the job.`
+      const warnings: string[] = [];
+      if (failed.length) warnings.push(`${failed.join(", ")} couldn't be assigned`);
+      if (res.data.photosError) warnings.push("its photos couldn't be saved");
+      setCreateWarning(warnings.length
+        ? `“${res.data.title}” was created, but ${warnings.join(", and ")}. Add them from the job.`
         : "");
+      setFormPhotos([]);
       setOrders((prev) => [{ checklistItems: [], ...res.data, assignments }, ...prev]);
       setShowForm(false);
       setForm({ ...EMPTY_FORM });
@@ -646,21 +669,11 @@ export default function WorkOrdersPage() {
             </div>
             <div>
               <label className="tu-label">Category</label>
-              <select
-                className="tu-select" style={{ width: "100%" }}
+              <CategorySelect
+                style={{ width: "100%" }}
                 value={form.category}
-                onChange={(e) => setForm((f) => ({ ...f, category: e.target.value }))}
-              >
-                <option value="">Select category…</option>
-                {/* A follow-up carries the original's category, which may
-                    predate the current list; offer it rather than drop it. */}
-                {form.category && !(WORK_ORDER_CATEGORIES as readonly string[]).includes(form.category) && (
-                  <option value={form.category}>{form.category}</option>
-                )}
-                {WORK_ORDER_CATEGORIES.map((c) => (
-                  <option key={c} value={c}>{c}</option>
-                ))}
-              </select>
+                onChange={(category) => setForm((f) => ({ ...f, category }))}
+              />
             </div>
             <div>
               <label className="tu-label">Due Date</label>
@@ -706,6 +719,16 @@ export default function WorkOrdersPage() {
                 <DuplicateHint orders={orders} assetId={form.assetId} title={form.title} accountId={accountId} />
               </div>
             )}
+            <div className="col-span-2">
+              <ReportPhotoPicker
+                photos={formPhotos}
+                onChange={(files) => { setFormPhotos(files); setFormError(""); }}
+                onError={setFormError}
+                disabled={saving}
+                max={8}
+                hint="Shown as the job's first update."
+              />
+            </div>
             {canAssign && (
               <div className="col-span-2">
                 <span className="tu-label">Assign to</span>
@@ -714,26 +737,17 @@ export default function WorkOrdersPage() {
                     Nobody on this site&apos;s roster yet. You can assign people later from the job.
                   </p>
                 ) : (
-                  <ul className="tu-accept-assign-list" aria-label="Assign to">
-                    {employees.map((emp) => (
-                      <li key={emp.id}>
-                        <label>
-                          <input
-                            type="checkbox"
-                            checked={form.assigneeIds.includes(emp.id)}
-                            onChange={(e) => setForm((f) => ({
-                              ...f,
-                              assigneeIds: e.target.checked
-                                ? [...f.assigneeIds, emp.id]
-                                : f.assigneeIds.filter((id) => id !== emp.id),
-                            }))}
-                          />
-                          <span>{emp.name}</span>
-                          {emp.position && <span className="tu-accept-assign-pos">{emp.position}</span>}
-                        </label>
-                      </li>
-                    ))}
-                  </ul>
+                  <AssigneeList
+                    people={employees}
+                    selected={new Set(form.assigneeIds)}
+                    category={form.category}
+                    onToggle={(id) => setForm((f) => ({
+                      ...f,
+                      assigneeIds: f.assigneeIds.includes(id)
+                        ? f.assigneeIds.filter((x) => x !== id)
+                        : [...f.assigneeIds, id],
+                    }))}
+                  />
                 )}
               </div>
             )}
@@ -794,13 +808,13 @@ export default function WorkOrdersPage() {
           {formError && <p className="tu-danger-text" style={{ fontSize: 12.5, marginTop: 12 }}>{formError}</p>}
           <div className="flex gap-3 justify-end mt-4">
             <button
-              onClick={() => { setShowForm(false); setFormError(""); setForm({ ...EMPTY_FORM }); setLink(null); }}
+              onClick={() => { setShowForm(false); setFormError(""); setForm({ ...EMPTY_FORM }); setFormPhotos([]); setLink(null); }}
               className="tu-btn-secondary"
             >
               Cancel
             </button>
             <button onClick={createWorkOrder} disabled={saving} className="tu-btn-primary">
-              {saving ? "Creating…" : "Create"}
+              {saving ? (formPhotos.length > 0 ? "Uploading…" : "Creating…") : "Create"}
             </button>
           </div>
         </div>

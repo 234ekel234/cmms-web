@@ -3153,6 +3153,12 @@ figure:hover .tu-attachment-remove,
 }
 
 .tu-queue-pane {
+  /* Positioned, as .tu-detail-body is, so an absolutely placed child (the
+     visually hidden file input behind Attach) is placed and clipped inside the
+     scrolling column. Unpositioned, it was placed against the page at its spot
+     deep in the pane's content and stretched the document, so scrolling outside
+     the split view ran on past the end of the page. */
+  position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -3266,6 +3272,7 @@ figure:hover .tu-attachment-remove,
 .tu-detail-back { display: none; }
 
 .tu-detail-body {
+  position: relative;
   flex: 1;
   overflow-y: auto;
   padding: 20px 24px;
@@ -3759,6 +3766,15 @@ figure:hover .tu-attachment-remove,
 }
 .tu-accept-assign-list label:hover { background: var(--tu-bg-secondary); }
 .tu-accept-assign-pos { margin-left: auto; font-size: 12px; color: var(--tu-text-subtle); }
+
+/* ── Assignee list (components/AssigneeList.tsx) ── */
+.tu-assignee-list { display: flex; flex-direction: column; gap: 6px; }
+.tu-assignee-list .tu-accept-assign-list { max-height: 280px; }
+.tu-assignee-skill {
+  font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 999px;
+  background: var(--tu-bg-brand-soft); color: var(--tu-text-brand);
+}
+.tu-assignee-count { margin: 0; font-size: 12px; color: var(--tu-text-subtle); }
 
 /* ── Possible duplicate (components/DuplicateHint.tsx) ── */
 .tu-dup-hint {

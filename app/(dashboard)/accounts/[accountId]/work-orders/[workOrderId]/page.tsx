@@ -24,6 +24,8 @@ import AcceptAndAssign from "@/components/AcceptAndAssign";
 import WorkLocationSelect, { placeForAsset } from "@/components/WorkLocationSelect";
 import { locationPath, type AssetLocationRef } from "@/lib/assetLocations";
 import type { WorkOrderLinks as Links } from "@/lib/linkedWorkOrders";
+import CategorySelect from "@/components/CategorySelect";
+import AssignPeople from "@/components/AssignPeople";
 
 const PIPELINE_STEPS = ["Requested", "Accepted", "In Progress", "Completed", "Verified"];
 
@@ -161,7 +163,6 @@ function formatQty(qty: number) {
   return Number.isInteger(qty) ? String(qty) : String(Math.round(qty * 100) / 100);
 }
 
-type AccountEmployee = { id: string; name: string; position: string | null };
 
 export default function WorkOrderDetailPage() {
   const confirm = useConfirm();
@@ -203,10 +204,7 @@ export default function WorkOrderDetailPage() {
   const [stepError, setStepError] = useState("");
 
   // Assignment picker
-  const [accountEmployees, setAccountEmployees] = useState<AccountEmployee[]>([]);
   const [showAssignPicker, setShowAssignPicker] = useState(false);
-  const [empSearch, setEmpSearch] = useState("");
-  const [assigningId, setAssigningId] = useState<string | null>(null);
   const [removingId, setRemovingId] = useState<string | null>(null);
 
   // Edit mode for non-status fields
@@ -363,32 +361,6 @@ export default function WorkOrderDetailPage() {
     return () => { stop(); window.removeEventListener(OUTBOX_EVENT, onChange); };
   }, [loadOnPhone]);
   const [stepNotice, setStepNotice] = useState("");
-
-  async function openAssignPicker() {
-    setShowAssignPicker(true);
-    setEmpSearch("");
-    if (accountEmployees.length === 0) {
-      try {
-        const res = await api.get(`/accounts/${accountId}/employees`);
-        setAccountEmployees(res.data);
-      } catch {
-        // silent
-      }
-    }
-  }
-
-  async function assignEmployee(empId: string) {
-    if (!order) return;
-    setAssigningId(empId);
-    try {
-      const res = await api.post(`/work-orders/${order.id}/assignments`, { employeeId: empId });
-      setOrder((prev) => prev ? { ...prev, assignments: [...prev.assignments, res.data] } : prev);
-    } catch (err) {
-      setActionError(errorMessage(err, "Could not assign that person."));
-    } finally {
-      setAssigningId(null);
-    }
-  }
 
   async function removeAssignment(empId: string) {
     if (!order) return;
@@ -1076,11 +1048,10 @@ export default function WorkOrderDetailPage() {
               </div>
               <div>
                 <label className="block text-xs font-semibold text-[var(--tu-text-subtle)] mb-1">Category</label>
-                <input
-                  className="w-full border border-[var(--tu-border)] rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--tu-text-brand)]"
+                <CategorySelect
+                  className="w-full border border-[var(--tu-border)] rounded-lg px-3 py-2 text-sm bg-[var(--tu-bg-surface)] focus:outline-none focus:ring-2 focus:ring-[var(--tu-text-brand)]"
                   value={editForm.category}
-                  onChange={(e) => setEditForm((f) => ({ ...f, category: e.target.value }))}
-                  placeholder="e.g. Electrical, HVAC"
+                  onChange={(category) => setEditForm((f) => ({ ...f, category }))}
                 />
               </div>
               <div>
@@ -1204,10 +1175,10 @@ export default function WorkOrderDetailPage() {
                 name on a finished job must still be correctable. */}
             {canAdmin && (
               <button
-                onClick={openAssignPicker}
+                onClick={() => setShowAssignPicker(true)}
                 className="text-xs text-[var(--tu-text-brand)] hover:underline cursor-pointer"
               >
-                + Add
+                {order.assignments.length ? "Change people" : "+ Assign people"}
               </button>
             )}
           </div>
@@ -1238,51 +1209,16 @@ export default function WorkOrderDetailPage() {
             <EmptyState compact icon="employee" title="No employees assigned" hint="Assign a technician so this work order shows on their queue." />
           )}
 
-          {/* Assign picker */}
           {showAssignPicker && (
-            <div className="mt-3 border border-[var(--tu-border)] rounded-xl overflow-hidden shadow-sm">
-              <div className="p-3 border-b border-[var(--tu-border)]">
-                <input
-                  className="w-full border border-[var(--tu-border)] rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--tu-text-brand)]"
-                  placeholder="Search employees…"
-                  value={empSearch}
-                  onChange={(e) => setEmpSearch(e.target.value)}
-                  autoFocus
-                />
-              </div>
-              <div className="max-h-48 overflow-y-auto">
-                {accountEmployees
-                  .filter((e) => {
-                    const assigned = order.assignments.some((a) => a.employeeId === e.id);
-                    const match = !empSearch.trim() || e.name.toLowerCase().includes(empSearch.toLowerCase());
-                    return !assigned && match;
-                  })
-                  .map((e) => (
-                    <button
-                      key={e.id}
-                      onClick={() => assignEmployee(e.id)}
-                      disabled={assigningId === e.id}
-                      className="w-full text-left px-4 py-2.5 text-sm hover:bg-[var(--tu-bg-secondary)] flex items-center justify-between cursor-pointer transition-colors"
-                    >
-                      <div>
-                        <span className="font-medium text-[var(--tu-text-heading)]">{e.name}</span>
-                        {e.position && <span className="text-[var(--tu-text-subtle)] text-xs ml-2">{e.position}</span>}
-                      </div>
-                      {assigningId === e.id && <span className="text-xs text-[var(--tu-text-subtle)]">…</span>}
-                    </button>
-                  ))}
-                {accountEmployees.filter((e) => !order.assignments.some((a) => a.employeeId === e.id)).length === 0 && (
-                  <p className="text-xs text-[var(--tu-text-subtle)] text-center py-4">All employees assigned.</p>
-                )}
-              </div>
-              <div className="p-2 border-t border-[var(--tu-border)]">
-                <button
-                  onClick={() => setShowAssignPicker(false)}
-                  className="w-full text-xs text-[var(--tu-text-subtle)] py-1.5 hover:bg-[var(--tu-bg-secondary)] rounded-lg cursor-pointer"
-                >
-                  Done
-                </button>
-              </div>
+            <div className="mt-3">
+              <AssignPeople
+                order={{ ...order, accountId }}
+                onSaved={(assignments) => {
+                  setOrder((prev) => prev ? { ...prev, assignments: assignments as typeof prev.assignments } : prev);
+                  setShowAssignPicker(false);
+                }}
+                onCancel={() => setShowAssignPicker(false)}
+              />
             </div>
           )}
         </div>

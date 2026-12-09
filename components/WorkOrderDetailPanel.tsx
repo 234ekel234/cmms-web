@@ -32,6 +32,7 @@ import { useConfirm } from "@/components/ConfirmDialog";
 import { useAuth } from "@/context/AuthContext";
 import WorkOrderLinks from "@/components/WorkOrderLinks";
 import AcceptAndAssign from "@/components/AcceptAndAssign";
+import AssignPeople from "@/components/AssignPeople";
 import { hasLinks, type WorkOrderLinks as Links } from "@/lib/linkedWorkOrders";
 import WorkOrderHistory from "@/components/WorkOrderHistory";
 import { locationPath, type AssetLocationRef } from "@/lib/assetLocations";
@@ -94,7 +95,6 @@ export type PanelOrder = StageFacts & {
  */
 export type PanelPatch = { id: string } & Partial<Omit<PanelOrder, "account">>;
 
-type Employee = { id: string; name: string; position?: string | null };
 
 function formatDate(iso: string) {
   return new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
@@ -144,8 +144,10 @@ export default function WorkOrderDetailPanel({
   const [reasonText, setReasonText] = useState("");
   const { user } = useAuth();
 
-  const [employees, setEmployees] = useState<Employee[]>([]);
-  const [showPicker, setShowPicker] = useState(false);
+  // Open for one order only, so walking the queue does not carry it along.
+  const [pickerFor, setPickerFor] = useState<string | null>(null);
+  const showPicker = pickerFor === order.id;
+  const setShowPicker = (open: boolean) => setPickerFor(open ? order.id : null);
   // Accept & assign: picking who does a request as it is accepted.
   const [acceptAssign, setAcceptAssign] = useState(false);
 
@@ -236,31 +238,6 @@ export default function WorkOrderDetailPanel({
     }
   }
 
-  async function openPicker() {
-    setShowPicker(true);
-    if (employees.length === 0) {
-      try {
-        const res = await api.get(`/accounts/${order.accountId}/employees`);
-        setEmployees(res.data);
-      } catch {
-        setError("Couldn't load the roster.");
-      }
-    }
-  }
-
-  async function assign(empId: string) {
-    setBusy(true);
-    try {
-      const res = await api.post(`/work-orders/${order.id}/assignments`, { employeeId: empId });
-      onChanged({ id: order.id, assignments: [...order.assignments, res.data] });
-      setShowPicker(false);
-    } catch {
-      setError("Couldn't assign that person.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
   async function unassign(empId: string) {
     const who = order.assignments.find((a) => a.employee.id === empId)?.employee.name ?? "This person";
     if (!(await confirm({
@@ -324,7 +301,6 @@ export default function WorkOrderDetailPanel({
   const nexts = canActOnStatus && !settled ? STAFF_TRANSITIONS[order.status] : [];
   const steps = order.checklistItems ?? [];
   const done = steps.filter((s) => s.isDone).length;
-  const assignedIds = new Set(order.assignments.map((a) => a.employee.id));
 
   // The client's two moves out of COMPLETED. Offered here rather than through
   // STAFF_TRANSITIONS, which deliberately omits them so staff are never shown
@@ -630,26 +606,14 @@ export default function WorkOrderDetailPanel({
 
           {canManage && !settled && (
             showPicker ? (
-              <select
-                className="tu-select"
-                defaultValue=""
-                disabled={busy}
-                aria-label="Assign an employee"
-                style={{ maxWidth: 320 }}
-                onChange={(e) => { if (e.target.value) assign(e.target.value); }}
-              >
-                <option value="">Choose someone…</option>
-                {employees
-                  .filter((e) => !assignedIds.has(e.id))
-                  .map((e) => (
-                    <option key={e.id} value={e.id}>
-                      {e.name}{e.position ? ` — ${e.position}` : ""}
-                    </option>
-                  ))}
-              </select>
+              <AssignPeople
+                order={order}
+                onSaved={(assignments) => { onChanged({ id: order.id, assignments }); setShowPicker(false); }}
+                onCancel={() => setShowPicker(false)}
+              />
             ) : (
-              <button type="button" className="tu-btn-secondary tu-btn-sm" style={{ alignSelf: "flex-start" }} onClick={openPicker} disabled={busy}>
-                Assign someone
+              <button type="button" className="tu-btn-secondary tu-btn-sm" style={{ alignSelf: "flex-start" }} onClick={() => setShowPicker(true)} disabled={busy}>
+                {order.assignments.length ? "Change people" : "Assign people"}
               </button>
             )
           )}

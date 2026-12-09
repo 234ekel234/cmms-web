@@ -5,7 +5,7 @@ import { useParams, useSearchParams } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 import api from "@/lib/api";
 import StatusPipeline, { APPROVAL_STEPS } from "@/components/StatusPipeline";
-import { WORK_ORDER_CATEGORIES } from "@/lib/workOrderCategories";
+import CategorySelect from "@/components/CategorySelect";
 import EmptyState from "@/components/EmptyState";
 import type { WorkOrderStatus } from "@/lib/statuses";
 import { awaitingClient, isCancellation, isClosed, isDone, needsClientApproval, signOffCue, surveyable, workOrderRef } from "@/lib/workOrders";
@@ -710,17 +710,12 @@ export default function ClientPortalPage() {
             </div>
             <div>
               <label htmlFor="req-category" className="block text-xs font-semibold text-[var(--tu-text-subtle)] mb-1">Category</label>
-              <select
+              <CategorySelect
                 id="req-category"
                 className="w-full border border-[var(--tu-border)] rounded-lg px-3 py-2 text-sm bg-[var(--tu-bg-surface)] focus:outline-none focus:ring-2 focus:ring-[var(--tu-text-brand)]"
                 value={form.category}
-                onChange={(e) => setForm((f) => ({ ...f, category: e.target.value }))}
-              >
-                <option value="">Select category…</option>
-                {WORK_ORDER_CATEGORIES.map((c) => (
-                  <option key={c} value={c}>{c}</option>
-                ))}
-              </select>
+                onChange={(category) => setForm((f) => ({ ...f, category }))}
+              />
             </div>
             {assets.length > 0 && (
               <div className="col-span-2">

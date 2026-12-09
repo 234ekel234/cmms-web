@@ -9,6 +9,7 @@ import ThemeToggle, { ThemeHint } from "@/components/ThemeToggle";
 import { roleLabel, roleCls } from "@/lib/statuses";
 import Switch from "@/components/Switch";
 import EmailRulesCard from "@/components/EmailRulesCard";
+import WorkOrderCategoriesCard from "@/components/WorkOrderCategoriesCard";
 import SignedInDevices from "@/components/SignedInDevices";
 import BrowserNotifications from "@/components/BrowserNotifications";
 import AboutApp from "@/components/AboutApp";
@@ -297,6 +298,8 @@ export default function SettingsPage() {
           )}
         </div>
       </div>
+
+      {(role === "GENERAL_MANAGER" || role === "MANAGER") && <WorkOrderCategoriesCard />}
 
       {role === "GENERAL_MANAGER" && <EmailRulesCard />}
 

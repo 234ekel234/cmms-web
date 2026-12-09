@@ -17,7 +17,7 @@ function previewOf(file: File) {
 }
 
 /**
- * Up to three photos on a problem report, with previews and a remove button
+ * Photos on a problem report (up to three) or a new work order, with previews and a remove button
  * each. On a phone the picker offers the camera as well as the gallery. The
  * parent holds the files; `onError` says why a pick was refused.
  */
@@ -26,11 +26,16 @@ export default function ReportPhotoPicker({
   onChange,
   onError,
   disabled,
+  max = MAX_REPORT_PHOTOS,
+  hint = "A picture helps the team bring the right tools.",
 }: {
   photos: File[];
   onChange: (files: File[]) => void;
   onError: (message: string) => void;
   disabled?: boolean;
+  /** How many may be picked: three on a problem report, more on a new job. */
+  max?: number;
+  hint?: string;
 }) {
   const input = useRef<HTMLInputElement>(null);
 
@@ -39,8 +44,8 @@ export default function ReportPhotoPicker({
     const picked = Array.from(list);
     const images = picked.filter(isPhotoFile);
     if (images.length < picked.length) onError("Only photos can be attached.");
-    const room = MAX_REPORT_PHOTOS - photos.length;
-    if (images.length > room) onError(`Up to ${MAX_REPORT_PHOTOS} photos.`);
+    const room = max - photos.length;
+    if (images.length > room) onError(`Up to ${max} photos.`);
     onChange([...photos, ...images.slice(0, Math.max(0, room))]);
     if (input.current) input.current.value = "";
   }
@@ -68,7 +73,7 @@ export default function ReportPhotoPicker({
             </button>
           </div>
         ))}
-        {photos.length < MAX_REPORT_PHOTOS && (
+        {photos.length < max && (
           <button
             type="button"
             onClick={() => input.current?.click()}
@@ -82,7 +87,7 @@ export default function ReportPhotoPicker({
         )}
       </div>
       <input ref={input} type="file" accept={PHOTO_ACCEPT} multiple hidden onChange={(e) => add(e.target.files)} />
-      <p className="text-xs text-[var(--tu-text-subtle)] mt-1">Up to {MAX_REPORT_PHOTOS}. A picture helps the team bring the right tools.</p>
+      <p className="text-xs text-[var(--tu-text-subtle)] mt-1">Up to {max}. {hint}</p>
     </div>
   );
 }

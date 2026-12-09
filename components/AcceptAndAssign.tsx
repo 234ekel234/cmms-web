@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 import api, { errorMessage } from "@/lib/api";
+import AssigneeList from "@/components/AssigneeList";
+import type { RosterPerson } from "@/lib/assignments";
 
 /**
  * Accept a request and say who is doing it, in one step.
@@ -16,11 +18,11 @@ import api, { errorMessage } from "@/lib/api";
  * it is dismissed — the parent closes it on `onDone` — and the parent then gets
  * what actually landed.
  */
-type Employee = { id: string; name: string; position: string | null };
+type Employee = RosterPerson;
 type Assignment = { employeeId?: string; employee: { id: string; name: string; position: string | null } };
 
 type Props = {
-  order: { id: string; accountId: string; assignments: Assignment[] };
+  order: { id: string; accountId: string; category?: string | null; assignments: Assignment[] };
   /** What landed: the PATCHed order plus every assignment that succeeded. */
   onDone: (patch: Record<string, unknown> & { id: string; assignments: Assignment[] }) => void;
   onCancel: () => void;
@@ -102,17 +104,7 @@ export default function AcceptAndAssign({ order, onDone, onCancel }: Props) {
         <p className="tu-detail-hint">Nobody on this site&apos;s roster to assign. Accept it and staff it later.</p>
       )}
       {choices.length > 0 && (
-        <ul className="tu-accept-assign-list">
-          {choices.map((e) => (
-            <li key={e.id}>
-              <label>
-                <input type="checkbox" checked={picked.has(e.id)} onChange={() => toggle(e.id)} disabled={busy} />
-                <span>{e.name}</span>
-                {e.position && <span className="tu-accept-assign-pos">{e.position}</span>}
-              </label>
-            </li>
-          ))}
-        </ul>
+        <AssigneeList people={choices} selected={picked} onToggle={toggle} category={order.category} disabled={busy} />
       )}
       {error && <p className="tu-danger-text" role="alert" style={{ fontSize: 12.5 }}>{error}</p>}
       <div className="tu-detail-actions">
