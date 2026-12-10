@@ -26,7 +26,7 @@ type Assignment = {
   checklist: { id: string; name: string; frequency: string; intervalDays?: number | null; sections: { items: unknown[] }[] };
   asset: { id: string; name: string } | null;
   /** A grid checklist's rows; empty on an ordinary one. */
-  gridAssets?: { assetId: string }[];
+  gridAssets?: { assetId: string; asset?: { archivedAt?: string | null } }[];
   location?: AssetLocationRef | null;
   /** Where an "every N days" checklist's cycle starts on this site. */
   startDate?: string;
@@ -72,6 +72,10 @@ const STATUS_META: Record<ChecklistState, { label: string; activeCls: string; ba
 function fmtDate(iso: string) {
   return new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 }
+
+/** A grid's rows still in service: archived units stay on the grid but are not asked for. */
+const liveRows = (a: { gridAssets?: { asset?: { archivedAt?: string | null } }[] }) =>
+  (a.gridAssets ?? []).filter((r) => !r.asset?.archivedAt).length;
 
 export default function ChecklistsPage() {
   const confirm = useConfirm();
@@ -167,7 +171,7 @@ export default function ChecklistsPage() {
           <div className="flex-1 min-w-0">
             <p className="font-semibold text-[var(--tu-text-heading)] text-sm">{a.checklist.name}</p>
             {(a.gridAssets?.length ?? 0) > 0 && (
-              <p className="text-xs text-[var(--tu-text-subtle)] mt-0.5">› Grid of {a.gridAssets!.length} asset{a.gridAssets!.length === 1 ? "" : "s"}</p>
+              <p className="text-xs text-[var(--tu-text-subtle)] mt-0.5">› Grid of {liveRows(a)} asset{liveRows(a) === 1 ? "" : "s"}</p>
             )}
             {a.asset && (
               <p className="text-xs text-[var(--tu-text-brand)] mt-0.5">› {a.asset.name}</p>
@@ -309,7 +313,7 @@ export default function ChecklistsPage() {
         <ArchivedList<Assignment & { _count?: { logs: number } }>
           noun="removed checklists"
           load={async () => (await api.get(`/accounts/${accountId}/pm-checklists?inactive=true`)).data}
-          title={(a) => a.checklist.name + (a.asset ? ` › ${a.asset.name}` : (a.gridAssets?.length ?? 0) > 0 ? ` › ${a.gridAssets!.length} assets` : "")}
+          title={(a) => a.checklist.name + (a.asset ? ` › ${a.asset.name}` : (a.gridAssets?.length ?? 0) > 0 ? ` › ${liveRows(a)} assets` : "")}
           detail={(a) => {
             const n = a._count?.logs ?? 0;
             return `${n} filed round${n === 1 ? "" : "s"} kept`;
