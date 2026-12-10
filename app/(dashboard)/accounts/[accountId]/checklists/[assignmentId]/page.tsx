@@ -349,8 +349,13 @@ export default function ChecklistFormPage() {
   function blockTouched(sec: PMSection, assetId: string | null) {
     return sec.items.some((it) => !!cell(it.id, assetId)?.answer);
   }
+  // Locked: answered on a round that has been *submitted*. A draft's saved
+  // answers carry a time too, but a draft was never published and the API
+  // lets it be corrected — locking it on screen made a mistyped answer
+  // permanent the moment it was saved.
+  const roundSubmitted = !!periodLog && !periodLog.isDraft;
   function blockSubmitted(sec: PMSection, assetId: string | null) {
-    return sec.items.length > 0 && sec.items.every((it) => !!cell(it.id, assetId)?.answeredAt);
+    return roundSubmitted && sec.items.length > 0 && sec.items.every((it) => !!cell(it.id, assetId)?.answeredAt);
   }
   /** Every row the round must cover is filled for this section. */
   function sectionFilled(sec: PMSection) {
