@@ -165,6 +165,34 @@
   justify-content: space-between;
 }
 
+/* ── Grid checklists: landscape A4 ──────────────────────────────────────
+   A grid puts each question in a column, and portrait paper ran out of width
+   at about six. A named page turns only these sheets; everything else keeps
+   the portrait @page above. */
+@page landscape {
+  size: A4 landscape;
+  margin: 12mm 12mm;
+}
+.ps-sheet.ps-landscape {
+  page: landscape;
+  max-width: 297mm;
+}
+.ps-screen-wide .ps-toolbar { max-width: 297mm; }
+/* Numbered question columns: narrow and even, the wording in the key above. */
+.ps-grid-table th.ps-q-num { text-align: center; }
+.ps-grid-table td.ps-q-cell { text-align: center; }
+.ps-grid-table thead { display: table-header-group; }
+.ps-q-key {
+  margin: 0 0 4px;
+  padding: 0;
+  list-style: none;
+  font-size: 8pt;
+  columns: 2;
+  column-gap: 8mm;
+}
+.ps-q-key li { break-inside: avoid; }
+.ps-q-key b { display: inline-block; min-width: 5mm; }
+
 /* ── Asset labels: Avery L7160 geometry (3 × 7, 63.5 × 38.1 mm) ───────────
    A named page so the sheet's own margins apply here and nowhere else; the
    job sheets keep the default @page above. */

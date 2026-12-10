@@ -54,6 +54,12 @@ type PMLog = {
 type Mode = "blank" | "answered";
 
 const REMARK_LINES = 4;
+/**
+ * Past this many questions in one grid section, the columns are headed by
+ * number and the wording moves to a key above the table: on landscape A4 six
+ * worded columns still leave room to write, a dozen do not.
+ */
+const WORDED_COLUMNS = 6;
 
 const fmtDate = (iso: string) =>
   new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
@@ -119,7 +125,7 @@ function ChecklistForm() {
   const showBy = !!answered && answered.items.some((li) => li.answeredByName);
 
   return (
-    <div className="ps-screen">
+    <div className={`ps-screen${isGrid ? " ps-screen-wide" : ""}`}>
       <div className="ps-toolbar">
         <Link href={`/accounts/${accountId}/checklists/${assignmentId}`}>← Back to the checklist</Link>
         <span className="ps-spacer" />
@@ -138,7 +144,7 @@ function ChecklistForm() {
         <button type="button" className="ps-print-btn" onClick={() => window.print()}>Print</button>
       </div>
 
-      <article className={`ps-sheet${answered?.isDraft ? " ps-draft" : ""}`}>
+      <article className={`ps-sheet${answered?.isDraft ? " ps-draft" : ""}${isGrid ? " ps-landscape" : ""}`}>
         {answered?.isDraft && <div className="ps-watermark" aria-hidden="true">DRAFT</div>}
         <SheetHeader
           kicker="Preventive Maintenance"
@@ -169,16 +175,24 @@ function ChecklistForm() {
 
         {isGrid && sections.map((sec) => {
           const items = [...sec.items].sort((a, b) => a.order - b.order);
+          const numbered = items.length > WORDED_COLUMNS;
           return (
             <section key={sec.id} className="ps-section">
               <h2>{sec.title}</h2>
               {!answered && <p className="ps-muted" style={{ margin: "0 0 4px" }}>Write one of: {sec.answerOptions.join(" · ")}</p>}
-              <table className="ps-table">
+              {numbered && (
+                <ol className="ps-q-key" aria-label="Questions">
+                  {items.map((it, i) => <li key={it.id}><b>{i + 1}</b> {it.label}</li>)}
+                </ol>
+              )}
+              <table className="ps-table ps-grid-table">
                 <thead>
                   <tr>
-                    <th style={{ width: "18%" }}>Asset</th>
-                    {items.map((it, i) => <th key={it.id}>{i + 1}. {it.label}</th>)}
-                    <th style={{ width: "22%" }}>Remarks</th>
+                    <th style={{ width: numbered ? "16%" : "14%" }}>Asset</th>
+                    {items.map((it, i) => numbered
+                      ? <th key={it.id} className="ps-q-num" title={it.label}>{i + 1}</th>
+                      : <th key={it.id}>{i + 1}. {it.label}</th>)}
+                    <th style={{ width: numbered ? "26%" : "20%" }}>Remarks</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -193,7 +207,7 @@ function ChecklistForm() {
                           const a = byItem.get(cellKey(it.id, r.assetId));
                           const finding = a && isPmFinding(a.answer, sec.answerOptions);
                           return (
-                            <td key={it.id}>
+                            <td key={it.id} className={numbered ? "ps-q-cell" : undefined}>
                               {a ? (finding ? <strong>{a.answer}</strong> : a.answer) : answered ? <span className="ps-muted">—</span> : ""}
                             </td>
                           );
