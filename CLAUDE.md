@@ -98,6 +98,13 @@ rendering it must tolerate its absence rather than assume a name. The fill-in
 page shows it per section, and says "N people" rather than picking one when a
 draft was finished by somebody else.
 
+**Grid checklists** (`../PM_ASSET_GRID.md`): a round's answers are keyed by `cellKey(itemId,
+assetId)` from `lib/pmGrid.ts` — the question alone on an ordinary checklist, question × asset
+on a grid — and the fill-in page's section rules work on *blocks* (one section for one row), so
+an ordinary checklist is simply the one-row case. `gridRows` decides which rows show and which a
+round must cover. Anything new that reads or writes answers must key them the same way, or a
+grid's twenty answers to one question collapse into one.
+
 ## Work orders
 
 Two list routes (`/work-orders` across accounts, `/accounts/[id]/work-orders` for one site)

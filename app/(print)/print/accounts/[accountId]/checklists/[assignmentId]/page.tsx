@@ -8,6 +8,8 @@ import { useAuth } from "@/context/AuthContext";
 import { frequencyMeta } from "@/lib/maintenancePlans";
 import { pmControlNumber } from "@/lib/pmControlNumber";
 import { Cell, SheetHeader, Sign, printedStamp } from "@/components/print/SheetParts";
+import { cellKey, gridRows } from "@/lib/pmGrid";
+import { isPmFinding } from "@/lib/linkedWorkOrders";
 
 /**
  * A PM checklist on paper, two ways.
@@ -31,8 +33,13 @@ type Assignment = {
   id: string;
   checklist: { id: string; name: string; frequency: string; intervalDays?: number | null; sections: PMSection[] };
   asset: { id: string; name: string; assetCode: string | null } | null;
+  /** A grid checklist's rows (PM_ASSET_GRID.md). */
+  gridAssets?: { assetId: string; asset: { name: string; assetCode?: string | null; archivedAt?: string | null } }[];
 };
-type LogItem = { itemId: string; answer: string; remarks: string | null; answeredAt: string; answeredByName?: string | null };
+type LogItem = {
+  itemId: string; answer: string; remarks: string | null; answeredAt: string; answeredByName?: string | null;
+  assetId?: string | null; asset?: { id: string; name: string; assetCode?: string | null } | null;
+};
 type PMLog = {
   id: string;
   number: number;
@@ -102,7 +109,11 @@ function ChecklistForm() {
 
   const { checklist, asset } = assignment;
   const sections = [...checklist.sections].sort((a, b) => a.order - b.order);
-  const byItem = new Map((answered?.items ?? []).map((li) => [li.itemId, li]));
+  const byItem = new Map((answered?.items ?? []).map((li) => [cellKey(li.itemId, li.assetId), li]));
+  // A grid prints one table per section with the assets down the side; a
+  // blank one shows only the rows a round must cover now.
+  const rows = gridRows(assignment.gridAssets, answered?.items).filter((r) => r.required || answered);
+  const isGrid = rows[0]?.assetId != null;
   // The "By" column only when there is attribution to show — never for a
   // client, whom the API does not send it to.
   const showBy = !!answered && answered.items.some((li) => li.answeredByName);
@@ -144,7 +155,11 @@ function ChecklistForm() {
           <Cell label="Site" value={accountName || "—"} wide />
           <Cell label="Frequency" value={frequencyMeta(checklist.frequency, checklist.intervalDays).label} />
           <Cell label="Period" value={period} />
-          <Cell label="Asset" value={asset ? asset.name + (asset.assetCode ? ` (${asset.assetCode})` : "") : "—"} wide />
+          <Cell
+            label="Asset"
+            value={isGrid ? `${rows.length} assets — listed in each section` : asset ? asset.name + (asset.assetCode ? ` (${asset.assetCode})` : "") : "—"}
+            wide
+          />
           <Cell label="Control no." value={control ?? ""} mono />
           <Cell
             label={answered && !answered.isDraft ? "Submitted" : "Date performed"}
@@ -152,7 +167,48 @@ function ChecklistForm() {
           />
         </div>
 
-        {sections.map((sec) => (
+        {isGrid && sections.map((sec) => {
+          const items = [...sec.items].sort((a, b) => a.order - b.order);
+          return (
+            <section key={sec.id} className="ps-section">
+              <h2>{sec.title}</h2>
+              {!answered && <p className="ps-muted" style={{ margin: "0 0 4px" }}>Write one of: {sec.answerOptions.join(" · ")}</p>}
+              <table className="ps-table">
+                <thead>
+                  <tr>
+                    <th style={{ width: "18%" }}>Asset</th>
+                    {items.map((it, i) => <th key={it.id}>{i + 1}. {it.label}</th>)}
+                    <th style={{ width: "22%" }}>Remarks</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((r) => {
+                    const notes = items
+                      .map((it) => ({ it, a: byItem.get(cellKey(it.id, r.assetId)) }))
+                      .filter(({ a }) => a?.remarks);
+                    return (
+                      <tr key={r.assetId}>
+                        <td>{r.name}{r.assetCode ? <span className="ps-muted"> ({r.assetCode})</span> : null}</td>
+                        {items.map((it) => {
+                          const a = byItem.get(cellKey(it.id, r.assetId));
+                          const finding = a && isPmFinding(a.answer, sec.answerOptions);
+                          return (
+                            <td key={it.id}>
+                              {a ? (finding ? <strong>{a.answer}</strong> : a.answer) : answered ? <span className="ps-muted">—</span> : ""}
+                            </td>
+                          );
+                        })}
+                        <td>{notes.map(({ it, a }) => `${items.indexOf(it) + 1}: ${a!.remarks}`).join("; ")}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </section>
+          );
+        })}
+
+        {!isGrid && sections.map((sec) => (
           <section key={sec.id} className="ps-section">
             <h2>{sec.title}</h2>
             <table className="ps-table">

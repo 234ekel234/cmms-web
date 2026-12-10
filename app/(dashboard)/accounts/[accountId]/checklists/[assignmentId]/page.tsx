@@ -18,6 +18,8 @@ import { workOrderStatusFor } from "@/lib/statuses";
 import WorkLocationSelect from "@/components/WorkLocationSelect";
 import { discardQueued, listOutbox, OUTBOX_EVENT, queueRound, roundsOf, type OutboxRound } from "@/lib/offlineOutbox";
 import { locationPath, type AssetLocationRef } from "@/lib/assetLocations";
+import GridAssetPicker, { MAX_GRID_ROWS, type PickableAsset } from "@/components/GridAssetPicker";
+import { cellKey, gridRows, type GridRow } from "@/lib/pmGrid";
 
 type PMItem = { id: string; label: string; order: number };
 type PMSection = { id: string; title: string; answerOptions: string[]; order: number; items: PMItem[] };
@@ -35,9 +37,13 @@ type PMLog = {
   scannedOnSite?: boolean | null;
   // `answeredByName` is per-answer and internal — the API withholds it from
   // clients, so it is optional here rather than assumed present.
-  items: { id: string; itemId: string; answer: string; remarks: string | null; answeredAt: string; answeredByName?: string | null }[];
+  items: {
+    id: string; itemId: string; answer: string; remarks: string | null; answeredAt: string; answeredByName?: string | null;
+    /** Grid rounds: the asset this answer is about. */
+    assetId?: string | null; asset?: { id: string; name: string; assetCode?: string | null } | null;
+  }[];
   /** Work raised from this round's findings. Only the logs read carries it, not a save's reply. */
-  workOrders?: { id: string; number: number; title: string; status: string; acceptedAt?: string | null; sourcePmItemId: string | null }[];
+  workOrders?: { id: string; number: number; title: string; status: string; acceptedAt?: string | null; sourcePmItemId: string | null; sourcePmAssetId?: string | null }[];
 };
 type Assignment = {
   id: string;
@@ -47,6 +53,8 @@ type Assignment = {
   location?: AssetLocationRef | null;
   /** Where an "every N days" checklist's cycle starts on this site. */
   startDate?: string;
+  /** A grid checklist's rows (PM_ASSET_GRID.md); empty on an ordinary one. */
+  gridAssets?: { id: string; assetId: string; asset: { id: string; name: string; assetCode?: string | null; archivedAt?: string | null } }[];
   logs: PMLog[];
 };
 type ItemState = { answer: string; remarks: string; answeredAt?: string; answeredByName?: string | null };
@@ -187,6 +195,48 @@ export default function ChecklistFormPage() {
     }
   }
 
+  // A grid's rows: which assets each round covers. Staff may change them any
+  // time — which units are inspected is not when — and rounds already filed
+  // keep their answers for a unit taken off.
+  const [rowsEdit, setRowsEdit] = useState<string[] | null>(null);
+  const [siteAssets, setSiteAssets] = useState<PickableAsset[]>([]);
+  const [rowsSaving, setRowsSaving] = useState(false);
+  // The grid cell whose remark is being written, by cellKey.
+  const [noteFor, setNoteFor] = useState<string | null>(null);
+
+  async function openRowsEdit() {
+    if (!assignment) return;
+    setRowsEdit((assignment.gridAssets ?? []).map((r) => r.assetId));
+    try {
+      const res = await api.get(`/accounts/${accountId}/assets`);
+      const live: PickableAsset[] = res.data.filter((a: { isArchived?: boolean }) => !a.isArchived);
+      // A current row whose asset has since been archived stays offered, so
+      // saving does not quietly drop it.
+      const liveIds = new Set(live.map((a) => a.id));
+      const kept = (assignment.gridAssets ?? [])
+        .filter((r) => !liveIds.has(r.assetId))
+        .map((r) => ({ id: r.assetId, name: `${r.asset.name} (archived)`, category: "", assetCode: r.asset.assetCode ?? null }));
+      setSiteAssets([...live, ...kept]);
+    } catch (err) {
+      setError(errorMessage(err, "Could not load the site's assets."));
+    }
+  }
+
+  async function saveRows() {
+    if (!assignment || !rowsEdit) return;
+    setRowsSaving(true);
+    setError(null);
+    try {
+      const res = await api.patch(`/accounts/${accountId}/pm-checklists/${assignmentId}`, { assetIds: rowsEdit });
+      setAssignment({ ...assignment, gridAssets: res.data.gridAssets ?? [] });
+      setRowsEdit(null);
+    } catch (err) {
+      setError(errorMessage(err, "Could not change the assets."));
+    } finally {
+      setRowsSaving(false);
+    }
+  }
+
   const fetchData = useCallback(async () => {
     try {
       const [assignRes, logsRes] = await Promise.all([
@@ -241,15 +291,15 @@ export default function ChecklistFormPage() {
       // Answers saved on this phone are newer than anything the server has.
       const states: Record<string, ItemState> = {};
       for (const li of log?.items ?? []) {
-        states[li.itemId] = { answer: li.answer, remarks: li.remarks ?? "", answeredAt: li.answeredAt, answeredByName: li.answeredByName ?? null };
+        states[cellKey(li.itemId, li.assetId)] = { answer: li.answer, remarks: li.remarks ?? "", answeredAt: li.answeredAt, answeredByName: li.answeredByName ?? null };
       }
-      for (const qi of waiting.items) states[qi.itemId] = { answer: qi.answer, remarks: qi.remarks ?? "" };
+      for (const qi of waiting.items) states[cellKey(qi.itemId, qi.assetId)] = { answer: qi.answer, remarks: qi.remarks ?? "" };
       setItemStates(states);
       setIsEditing(waiting.isDraft || waiting.status === "failed");
     } else if (log) {
       const states: Record<string, ItemState> = {};
       for (const li of log.items) {
-        states[li.itemId] = { answer: li.answer, remarks: li.remarks ?? "", answeredAt: li.answeredAt, answeredByName: li.answeredByName ?? null };
+        states[cellKey(li.itemId, li.assetId)] = { answer: li.answer, remarks: li.remarks ?? "", answeredAt: li.answeredAt, answeredByName: li.answeredByName ?? null };
       }
       setItemStates(states);
       setIsEditing(log.isDraft);
@@ -260,28 +310,65 @@ export default function ChecklistFormPage() {
     setDirty(false);
   }
 
-  const setAnswer = useCallback((itemId: string, answer: string) => {
+  // Answers are keyed by cell — `cellKey(question, asset)` — so a grid
+  // checklist (several assets, lib/pmGrid.ts) and an ordinary one (one row, no
+  // asset) share every rule below. A "block" is one section for one row.
+  const setAnswer = useCallback((key: string, answer: string) => {
     setDirty(true);
-    setItemStates((prev) => ({ ...prev, [itemId]: { ...prev[itemId], answer, remarks: prev[itemId]?.remarks ?? "" } }));
+    setItemStates((prev) => ({ ...prev, [key]: { ...prev[key], answer, remarks: prev[key]?.remarks ?? "" } }));
   }, []);
 
-  const setRemarks = useCallback((itemId: string, remarks: string) => {
+  const setRemarks = useCallback((key: string, remarks: string) => {
     setDirty(true);
-    setItemStates((prev) => ({ ...prev, [itemId]: { ...prev[itemId], remarks, answer: prev[itemId]?.answer ?? "" } }));
+    setItemStates((prev) => ({ ...prev, [key]: { ...prev[key], remarks, answer: prev[key]?.answer ?? "" } }));
   }, []);
 
+  /** Fills a block's unanswered cells with the first (satisfactory) option. Answers already given stay. */
+  const fillBlockOk = useCallback((sec: PMSection, assetId: string | null) => {
+    const ok = sec.answerOptions[0];
+    if (!ok) return;
+    setDirty(true);
+    setItemStates((prev) => {
+      const next = { ...prev };
+      for (const it of sec.items) {
+        const k = cellKey(it.id, assetId);
+        if (!next[k]?.answer) next[k] = { ...next[k], answer: ok, remarks: next[k]?.remarks ?? "" };
+      }
+      return next;
+    });
+  }, []);
+
+  const rows: GridRow[] = gridRows(assignment?.gridAssets, periodLog?.items);
+  const isGrid = rows[0]?.assetId != null;
+  const requiredRows = rows.filter((r) => r.required);
+
+  const cell = (itemId: string, assetId: string | null) => itemStates[cellKey(itemId, assetId)];
+  function blockFilled(sec: PMSection, assetId: string | null) {
+    return sec.items.length > 0 && sec.items.every((it) => !!cell(it.id, assetId)?.answer);
+  }
+  function blockTouched(sec: PMSection, assetId: string | null) {
+    return sec.items.some((it) => !!cell(it.id, assetId)?.answer);
+  }
+  function blockSubmitted(sec: PMSection, assetId: string | null) {
+    return sec.items.length > 0 && sec.items.every((it) => !!cell(it.id, assetId)?.answeredAt);
+  }
+  /** Every row the round must cover is filled for this section. */
   function sectionFilled(sec: PMSection) {
-    return sec.items.length > 0 && sec.items.every((it) => !!itemStates[it.id]?.answer);
+    return requiredRows.length > 0 && requiredRows.every((r) => blockFilled(sec, r.assetId));
   }
   function sectionTouched(sec: PMSection) {
-    return sec.items.some((it) => !!itemStates[it.id]?.answer);
+    return rows.some((r) => blockTouched(sec, r.assetId));
   }
   function sectionSubmitted(sec: PMSection) {
-    return sec.items.length > 0 && sec.items.every((it) => !!itemStates[it.id]?.answeredAt);
+    return requiredRows.length > 0 && requiredRows.every((r) => blockSubmitted(sec, r.assetId));
+  }
+  /** The section's cells, across every row shown. */
+  function sectionCells(sec: PMSection): (ItemState | undefined)[] {
+    return rows.flatMap((r) => sec.items.map((it) => cell(it.id, r.assetId)));
   }
   function sectionCompletedAt(sec: PMSection): string | null {
     if (!sectionFilled(sec)) return null;
-    const times = sec.items.map((it) => itemStates[it.id]?.answeredAt).filter((t): t is string => !!t);
+    const times = sectionCells(sec).map((c) => c?.answeredAt).filter((t): t is string => !!t);
     if (!times.length) return null;
     return times.reduce((a, b) => (new Date(a) >= new Date(b) ? a : b));
   }
@@ -296,8 +383,8 @@ export default function ChecklistFormPage() {
    */
   function sectionAnsweredBy(sec: PMSection): string | null {
     const names = new Set(
-      sec.items
-        .map((it) => itemStates[it.id]?.answeredByName)
+      sectionCells(sec)
+        .map((c) => c?.answeredByName)
         .filter((n): n is string => !!n)
     );
     if (names.size === 0) return null;
@@ -308,8 +395,12 @@ export default function ChecklistFormPage() {
   function sectionStats() {
     const sections = assignment?.checklist.sections ?? [];
     const complete = sections.filter(sectionFilled);
-    const incomplete = sections.filter((s) => sectionTouched(s) && !sectionFilled(s));
-    return { total: sections.length, completeCount: complete.length, incompleteTitles: incomplete.map((s) => s.title) };
+    // A block begun and not finished is skipped on save. On a grid, a section
+    // filled for some assets and not yet others is progress, not a problem —
+    // those blocks are saved, and the round stays a draft until all are done.
+    const incomplete = sections.filter((s) => rows.some((r) => blockTouched(s, r.assetId) && !blockFilled(s, r.assetId)));
+    const anyBlock = sections.some((s) => rows.some((r) => blockFilled(s, r.assetId)));
+    return { total: sections.length, completeCount: complete.length, anyBlock, incompleteTitles: incomplete.map((s) => s.title) };
   }
 
   // Moving to another period reloads the form, so it is a way of leaving too.
@@ -343,17 +434,27 @@ export default function ChecklistFormPage() {
 
   async function handleSubmit() {
     if (!assignment || submitting) return;
-    const { total, completeCount, incompleteTitles } = sectionStats();
-    if (completeCount === 0) { setError("Fill in at least one complete section before saving."); return; }
+    const { total, completeCount, anyBlock, incompleteTitles } = sectionStats();
+    if (!anyBlock) {
+      setError(isGrid ? "Fill in at least one section for one asset before saving." : "Fill in at least one complete section before saving.");
+      return;
+    }
 
     setSubmitting(true); setError(null);
-    const items = assignment.checklist.sections
-      .filter(sectionFilled)
-      .flatMap((sec) => sec.items.map((item) => ({
-        itemId: item.id,
-        answer: itemStates[item.id].answer,
-        remarks: itemStates[item.id].remarks?.trim() || null,
-      })));
+    // Every filled block goes — on a grid that includes one row's finished
+    // section while the next row is still to do.
+    const items = assignment.checklist.sections.flatMap((sec) =>
+      rows
+        .filter((r) => blockFilled(sec, r.assetId))
+        .flatMap((r) => sec.items.map((item) => {
+          const c = cell(item.id, r.assetId);
+          return {
+            itemId: item.id,
+            ...(r.assetId ? { assetId: r.assetId } : {}),
+            answer: c.answer,
+            remarks: c.remarks?.trim() || null,
+          };
+        })));
     // A round that has been submitted stays submitted. Draft-ness is derived
     // from how much is filled in, which is right while the round is being done
     // — but editing an already-submitted log with a section outstanding (the
@@ -399,7 +500,9 @@ export default function ChecklistFormPage() {
       setDirty(false);
       if (isDraft) {
         const msg = incompleteTitles.length > 0
-          ? `Saved ${completeCount} section(s); ${incompleteTitles.length} incomplete skipped`
+          ? isGrid
+            ? `Saved. Half-answered rows in ${incompleteTitles.join(", ")} were skipped`
+            : `Saved ${completeCount} section(s); ${incompleteTitles.length} incomplete skipped`
           : "Saved as partial";
         setSaveMsg(msg);
         setTimeout(() => setSaveMsg(""), 4000);
@@ -458,8 +561,14 @@ export default function ChecklistFormPage() {
   const schedule = pmSchedule(checklist, assignment);
   const freq = frequencyMeta(checklist.frequency, checklist.intervalDays);
   const atCurrent = isAtCurrentPeriod();
-  const { total, completeCount, incompleteTitles } = sectionStats();
-  const progressPct = total > 0 ? Math.round((completeCount / total) * 100) : 0;
+  const { total, completeCount, anyBlock, incompleteTitles } = sectionStats();
+  // A grid's progress is in blocks (section × asset): twenty units with one
+  // section each would otherwise read 0% until the very last one.
+  const blocksTotal = total * requiredRows.length;
+  const blocksDone = checklist.sections.reduce((n, sec) => n + requiredRows.filter((r) => blockFilled(sec, r.assetId)).length, 0);
+  const progressPct = isGrid
+    ? (blocksTotal > 0 ? Math.round((blocksDone / blocksTotal) * 100) : 0)
+    : total > 0 ? Math.round((completeCount / total) * 100) : 0;
 
   // Recent occurrences (newest first): match each expected period to its log,
   // marking past periods with no log as "missed" and the current one as "due".
@@ -484,6 +593,197 @@ export default function ChecklistFormPage() {
   }
   const doneCount = history.filter((h) => h.status === "done").length;
 
+  /**
+   * One section of a grid checklist: the assets down the side, the section's
+   * questions across, each cell one of the section's answer options. The
+   * asset column stays put while the questions scroll sideways on a phone.
+   * Findings on a submitted round are listed under the table, each with its
+   * job or a way to raise one, keyed by the cell.
+   */
+  function renderGridSection(sec: PMSection) {
+    const completedAt = sectionCompletedAt(sec);
+    const answeredBy = sectionAnsweredBy(sec);
+    const allLocked = sectionSubmitted(sec);
+    const findings = periodLog && !periodLog.isDraft
+      ? rows.flatMap((r) => sec.items
+          .filter((it) => {
+            const c = cell(it.id, r.assetId);
+            return c?.answeredAt && isPmFinding(c.answer, sec.answerOptions);
+          })
+          .map((it) => ({ row: r, item: it, state: cell(it.id, r.assetId)! })))
+      : [];
+    const optionCls = (picked: boolean, finding: boolean) =>
+      picked
+        ? finding
+          ? "bg-[var(--tu-soft-danger)] text-[var(--tu-on-danger)] border-[var(--tu-on-danger)]"
+          : "bg-[var(--tu-soft-brand)] text-[var(--tu-text-brand)] border-[var(--tu-text-brand)]"
+        : "border-[var(--tu-border)] text-[var(--tu-text-subtle)]";
+
+    return (
+      <div key={sec.id} className="bg-[var(--tu-bg-surface)] rounded-xl border border-[var(--tu-border)] shadow-sm overflow-hidden">
+        <div className="bg-[var(--tu-bg-secondary-strong)] border-b border-[var(--tu-border)] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+          <span className="text-sm font-bold text-[var(--tu-text-heading)]">{sec.title}</span>
+          {completedAt ? (
+            <span className="text-xs font-semibold text-[var(--tu-on-success)]">
+              {allLocked && "🔒 "}✓ {fmtDateTime(completedAt)}
+              {answeredBy && <span className="font-normal opacity-80"> · {answeredBy}</span>}
+            </span>
+          ) : (
+            <span className="text-xs text-[var(--tu-text-subtle)]">
+              {requiredRows.filter((r) => blockFilled(sec, r.assetId)).length}/{requiredRows.length} assets done
+            </span>
+          )}
+        </div>
+        <div className="tu-scroll-x">
+          <table className="w-full text-sm border-collapse">
+            <thead>
+              <tr className="bg-[var(--tu-bg-secondary)] text-xs font-bold text-[var(--tu-text-subtle)]">
+                <th scope="col" className="sticky left-0 z-[1] bg-[var(--tu-bg-secondary)] text-left px-3 py-2 min-w-[140px] border-b border-[var(--tu-border)]">Asset</th>
+                {sec.items.map((it, i) => (
+                  <th key={it.id} scope="col" className="text-left font-semibold px-2 py-2 min-w-[150px] max-w-[200px] align-bottom border-b border-[var(--tu-border)]">
+                    {i + 1}. {it.label}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r, ri) => {
+                const rowLocked = blockSubmitted(sec, r.assetId);
+                const editable = isEditing && !rowLocked;
+                const filled = blockFilled(sec, r.assetId);
+                const touched = blockTouched(sec, r.assetId);
+                const notes = sec.items.filter((it) => {
+                  const k = cellKey(it.id, r.assetId);
+                  return noteFor === k || !!cell(it.id, r.assetId)?.remarks;
+                });
+                const stripe = ri % 2 === 1 ? "bg-[var(--tu-bg-secondary)]" : "bg-[var(--tu-bg-surface)]";
+                return [
+                  <tr key={r.assetId} className={stripe}>
+                    <th scope="row" className={`sticky left-0 z-[1] ${stripe} text-left font-normal px-3 py-2 align-top border-b border-[var(--tu-border)]`}>
+                      <Link href={`/accounts/${accountId}/assets/${r.assetId}`} className="text-sm font-medium text-[var(--tu-text-heading)] hover:underline">
+                        {r.name}
+                      </Link>
+                      {r.assetCode && <span className="block text-xs text-[var(--tu-text-subtle)]">{r.assetCode}</span>}
+                      {!r.required && <span className="block text-xs text-[var(--tu-text-subtle)]">No longer on this checklist</span>}
+                      {editable && r.required && !filled && sec.answerOptions[0] && (
+                        <button
+                          type="button"
+                          onClick={() => fillBlockOk(sec, r.assetId)}
+                          className="mt-1 text-xs font-semibold text-[var(--tu-text-brand)] hover:underline cursor-pointer"
+                          title={`Answer “${sec.answerOptions[0]}” on every question not yet answered for ${r.name}`}
+                        >
+                          All {sec.answerOptions[0]}
+                        </button>
+                      )}
+                      {touched && !filled && (
+                        <span className="block text-[11px] font-semibold text-[var(--tu-on-warning)]">Not finished</span>
+                      )}
+                    </th>
+                    {sec.items.map((it) => {
+                      const k = cellKey(it.id, r.assetId);
+                      const st = itemStates[k];
+                      const finding = !!st?.answer && isPmFinding(st.answer, sec.answerOptions);
+                      return (
+                        <td key={it.id} className="px-2 py-2 align-top border-b border-[var(--tu-border)]">
+                          <div className="flex flex-wrap gap-1" role="group" aria-label={`${r.name}: ${it.label}`}>
+                            {sec.answerOptions.map((opt) => (
+                              <button
+                                key={opt}
+                                type="button"
+                                disabled={!editable}
+                                onClick={() => editable && setAnswer(k, opt)}
+                                aria-pressed={st?.answer === opt}
+                                className={`min-h-[32px] px-2 rounded-md border text-xs font-semibold transition-colors ${optionCls(st?.answer === opt, finding)} ${editable ? "cursor-pointer hover:border-[var(--tu-text-brand)]" : "cursor-default"} ${!editable && st?.answer !== opt ? "opacity-40" : ""}`}
+                              >
+                                {opt}
+                              </button>
+                            ))}
+                            {(editable || st?.remarks) && (
+                              <button
+                                type="button"
+                                onClick={() => setNoteFor(noteFor === k ? null : k)}
+                                aria-label={`Remark: ${r.name}, ${it.label}`}
+                                title={st?.remarks || "Add a remark"}
+                                className={`min-h-[32px] px-1.5 rounded-md text-xs cursor-pointer ${st?.remarks ? "text-[var(--tu-text-brand)]" : "text-[var(--tu-text-disabled)] hover:text-[var(--tu-text-subtle)]"}`}
+                              >
+                                ✎
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      );
+                    })}
+                  </tr>,
+                  notes.length > 0 && (
+                    <tr key={`${r.assetId}-notes`} className={stripe}>
+                      <td colSpan={sec.items.length + 1} className="px-3 pb-2 border-b border-[var(--tu-border)]">
+                        <div className="space-y-1">
+                          {notes.map((it) => {
+                            const k = cellKey(it.id, r.assetId);
+                            const st = itemStates[k];
+                            return (
+                              <label key={k} className="flex flex-wrap items-center gap-2 text-xs">
+                                <span className="text-[var(--tu-text-subtle)]">{r.name} · {it.label}:</span>
+                                {editable ? (
+                                  <input
+                                    type="text"
+                                    autoFocus={noteFor === k}
+                                    value={st?.remarks ?? ""}
+                                    onChange={(e) => setRemarks(k, e.target.value)}
+                                    placeholder="Remarks"
+                                    className="flex-1 min-w-[160px] border border-[var(--tu-border)] rounded-md px-2 py-1 bg-[var(--tu-bg-surface)]"
+                                  />
+                                ) : (
+                                  <span className="italic text-[var(--tu-text-body)]">{st?.remarks}</span>
+                                )}
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </td>
+                    </tr>
+                  ),
+                ];
+              })}
+            </tbody>
+          </table>
+        </div>
+        {canRaise && findings.length > 0 && periodLog && (
+          <div className="px-4 py-3 border-t border-[var(--tu-border)] space-y-2">
+            <p className="text-xs font-bold text-[var(--tu-text-subtle)] uppercase tracking-wide">Findings</p>
+            {findings.map(({ row, item, state }) => {
+              const raised = (periodLog.workOrders ?? []).filter((w) => w.sourcePmItemId === item.id && w.sourcePmAssetId === row.assetId);
+              const live = raised.filter((w) => w.status !== "REJECTED");
+              return (
+                <div key={cellKey(item.id, row.assetId)} className="text-sm">
+                  <span className="font-medium text-[var(--tu-text-heading)]">{row.name}</span>
+                  <span className="text-[var(--tu-text-body)]"> — {item.label}: {state.answer}</span>
+                  {state.remarks && <span className="text-[var(--tu-text-subtle)] italic"> — {state.remarks}</span>}
+                  <div className="tu-finding-action">
+                    {raised.map((w) => (
+                      <Link key={w.id} href={`/accounts/${accountId}/work-orders/${w.id}`}>
+                        {workOrderRef(w.number)} · {workOrderStatusFor(w).label}
+                      </Link>
+                    ))}
+                    {live.length === 0 && (
+                      <Link href={raiseWorkOrderHref(accountId, findingDraft({
+                        logId: periodLog.id, itemId: item.id, controlNumber: pmControlNumber(periodLog) ?? "this round",
+                        question: item.label, answer: state.answer, remarks: state.remarks,
+                        assetId: row.assetId, assetName: row.name, gridCell: true,
+                      }))}>
+                        + Raise work order
+                      </Link>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="flex flex-col min-h-screen">
       {/* Header */}
@@ -505,6 +805,16 @@ export default function ChecklistFormPage() {
             >
               › {assignment.asset.name}
             </Link>
+          )}
+          {isGrid && (
+            <span className="text-xs text-[var(--tu-text-subtle)]">
+              › Grid of {requiredRows.length} asset{requiredRows.length === 1 ? "" : "s"}
+              {canManage(user?.role) && rowsEdit === null && (
+                <button type="button" onClick={openRowsEdit} className="hover:underline ml-2 cursor-pointer">
+                  Edit assets
+                </button>
+              )}
+            </span>
           )}
           {assignment.location && (
             <Link
@@ -575,6 +885,30 @@ export default function ChecklistFormPage() {
           </div>
         );
       })()}
+
+      {rowsEdit !== null && (
+        <div className="bg-[var(--tu-bg-surface)] border-b border-[var(--tu-border)] px-4 sm:px-6 py-3">
+          <div className="max-w-xl space-y-2">
+            <p className="text-xs font-semibold text-[var(--tu-text-subtle)]">
+              Assets on this checklist — every round covers each of them. Rounds already filed keep their answers for any you take off.
+            </p>
+            <GridAssetPicker assets={siteAssets} value={rowsEdit} onChange={setRowsEdit} />
+            <div className="flex gap-2 text-xs">
+              <button
+                type="button"
+                onClick={saveRows}
+                disabled={rowsSaving || rowsEdit.length === 0 || rowsEdit.length > MAX_GRID_ROWS}
+                className="tu-btn-primary text-xs"
+              >
+                {rowsSaving ? "Saving…" : "Save assets"}
+              </button>
+              <button type="button" onClick={() => setRowsEdit(null)} className="text-[var(--tu-text-subtle)] hover:underline cursor-pointer">
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {locEdit !== null && (
         <div className="bg-[var(--tu-bg-surface)] border-b border-[var(--tu-border)] px-6 py-2 flex flex-wrap items-center gap-2 text-xs">
@@ -723,7 +1057,7 @@ export default function ChecklistFormPage() {
 
       {/* Sections */}
       <div className="flex-1 p-3 sm:p-6 space-y-4 pb-48">
-        {checklist.sections.map((sec) => {
+        {checklist.sections.map((sec) => isGrid ? renderGridSection(sec) : (() => {
           const locked = sectionSubmitted(sec);
           const editable = isEditing && !locked;
           const completedAt = sectionCompletedAt(sec);
@@ -843,7 +1177,7 @@ export default function ChecklistFormPage() {
               })}
             </div>
           );
-        })}
+        })())}
       </div>
 
       {/* Footer — sticky submit bar */}
@@ -861,13 +1195,13 @@ export default function ChecklistFormPage() {
                 />
               </div>
               <span className="text-xs text-[var(--tu-text-subtle)] font-semibold whitespace-nowrap">
-                {completeCount}/{total} sections complete
+                {isGrid ? `${blocksDone}/${blocksTotal} asset sections done` : `${completeCount}/${total} sections complete`}
               </span>
             </div>
 
             {incompleteTitles.length > 0 && (
               <p className="text-xs text-[var(--tu-on-warning)] bg-[var(--tu-soft-warning)] rounded-lg px-3 py-2">
-                Incomplete (won&apos;t be saved): {incompleteTitles.join(", ")}
+                {isGrid ? "Half-answered rows (won’t be saved) in" : "Incomplete (won’t be saved):"} {incompleteTitles.join(", ")}
               </p>
             )}
             {saveMsg && (
@@ -886,7 +1220,7 @@ export default function ChecklistFormPage() {
               </Link>
               <button
                 onClick={handleSubmit}
-                disabled={submitting || completeCount === 0}
+                disabled={submitting || !anyBlock}
                 className="flex-1 bg-[var(--tu-fill-brand)] text-white py-2.5 rounded-lg text-sm font-semibold hover:bg-[var(--tu-fill-brand-strong)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
               >
                 {submitting ? "Saving…" : completeCount < total ? "Save Partial" : "Submit Checklist"}

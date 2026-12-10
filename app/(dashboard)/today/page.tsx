@@ -46,6 +46,8 @@ type Round = {
   siteName: string | null;
   name: string;
   assetName: string | null;
+  /** A grid checklist: how many assets the round covers. */
+  gridSize?: number | null;
   locationPath: string | null;
   standing: "missed" | "ending" | "open";
   dueBy: string;
@@ -124,7 +126,7 @@ function JobRow({ job, today }: { job: Job; today: string }) {
 }
 
 function RoundRow({ round, daysBefore, onPhone }: { round: Round; daysBefore: number; onPhone?: OutboxRound }) {
-  const where = [round.siteName, round.assetName, round.locationPath].filter(Boolean).join(" · ");
+  const where = [round.siteName, round.assetName ?? (round.gridSize ? `${round.gridSize} assets` : null), round.locationPath].filter(Boolean).join(" · ");
   const due = dayLabel(round.dueBy, { weekday: "short", day: "numeric", month: "short" });
   const tone =
     round.standing === "missed" ? { cls: "tu-badge tu-badge-danger", text: "Missed last period" }

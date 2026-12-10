@@ -101,6 +101,19 @@ export type PmExport = {
     lastFindingAnswer: string | null;
     lastFindingRemarks: string | null;
   })[];
+  /** Grid checklists only: one row per checklist × asset (absent from older API builds). */
+  byAsset?: (Base & {
+    rounds: number;
+    answered: number;
+    ok: number;
+    findings: number;
+    na: number;
+    other: number;
+    findingRatePct: number | null;
+    lastFindingPeriod: string | null;
+    lastFindingItem: string | null;
+    lastFindingAnswer: string | null;
+  })[];
   answers: (Base & {
     roundId: string;
     controlNo: string | null;
@@ -317,6 +330,29 @@ function itemsSheet(wb: Workbook, data: PmExport) {
   ]));
 }
 
+/** Grid checklists: which unit keeps failing. Only added when there is a grid in range. */
+function assetsSheet(wb: Workbook, data: PmExport) {
+  const ws = wb.addWorksheet("Findings by asset");
+  addTable(ws, "AssetStats", 1, [
+    ...BASE_COLS,
+    { header: "Rounds", width: 8, fmt: FMT.int },
+    { header: "Answered", width: 10, fmt: FMT.int },
+    { header: "OK", width: 7, fmt: FMT.int },
+    { header: "Findings", width: 9, fmt: FMT.int },
+    { header: "N/A", width: 7, fmt: FMT.int },
+    { header: "Other", width: 7, fmt: FMT.int },
+    { header: "Finding rate", width: 12, fmt: FMT.pct },
+    { header: "Last finding (period)", width: 14, fmt: FMT.date },
+    { header: "Last finding item", width: 32 },
+    { header: "Last finding answer", width: 16 },
+    ...ID_COLS,
+  ], (data.byAsset ?? []).map((r) => [
+    ...baseCells(r), r.rounds, r.answered, r.ok, r.findings, r.na, r.other,
+    frac(r.findingRatePct), day(r.lastFindingPeriod), r.lastFindingItem, r.lastFindingAnswer,
+    r.assignmentId,
+  ]));
+}
+
 function answersSheet(wb: Workbook, data: PmExport) {
   const ws = wb.addWorksheet("Answers");
   const withAuthor = data.answers.some((a) => "answeredBy" in a);
@@ -361,6 +397,7 @@ function aboutSheet(wb: Workbook) {
     ["N/A", "Not applicable. Excluded from the finding rate."],
     ["Other", "An answer the section no longer lists (the checklist was re-worded since). Neither OK nor a finding."],
     ["Finding rate", "Findings ÷ (OK + findings), over submitted rounds."],
+    ["Grid checklists", "A checklist covering several assets answers every question for each of them. On the Answers sheet each row's Asset is the unit that answer is about; Findings by asset ranks the units."],
     ["Joining sheets", "Round ID, Item ID and Assignment ID are stable, so the sheets can be related in a pivot or in Power BI."],
   ];
   ws.addRow(["Term", "Meaning"]).font = { bold: true };
@@ -382,6 +419,7 @@ export async function buildPmWorkbook(data: PmExport, scope: string): Promise<Wo
   summarySheet(wb, data, scope);
   scheduleSheet(wb, data);
   itemsSheet(wb, data);
+  if ((data.byAsset ?? []).length > 0) assetsSheet(wb, data);
   answersSheet(wb, data);
   aboutSheet(wb);
   return wb;

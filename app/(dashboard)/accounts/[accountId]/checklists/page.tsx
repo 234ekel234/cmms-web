@@ -25,6 +25,8 @@ type Assignment = {
   id: string;
   checklist: { id: string; name: string; frequency: string; intervalDays?: number | null; sections: { items: unknown[] }[] };
   asset: { id: string; name: string } | null;
+  /** A grid checklist's rows; empty on an ordinary one. */
+  gridAssets?: { assetId: string }[];
   location?: AssetLocationRef | null;
   /** Where an "every N days" checklist's cycle starts on this site. */
   startDate?: string;
@@ -164,6 +166,9 @@ export default function ChecklistsPage() {
         <div className="flex items-start justify-between gap-3">
           <div className="flex-1 min-w-0">
             <p className="font-semibold text-[var(--tu-text-heading)] text-sm">{a.checklist.name}</p>
+            {(a.gridAssets?.length ?? 0) > 0 && (
+              <p className="text-xs text-[var(--tu-text-subtle)] mt-0.5">› Grid of {a.gridAssets!.length} asset{a.gridAssets!.length === 1 ? "" : "s"}</p>
+            )}
             {a.asset && (
               <p className="text-xs text-[var(--tu-text-brand)] mt-0.5">› {a.asset.name}</p>
             )}
@@ -304,7 +309,7 @@ export default function ChecklistsPage() {
         <ArchivedList<Assignment & { _count?: { logs: number } }>
           noun="removed checklists"
           load={async () => (await api.get(`/accounts/${accountId}/pm-checklists?inactive=true`)).data}
-          title={(a) => a.checklist.name + (a.asset ? ` › ${a.asset.name}` : "")}
+          title={(a) => a.checklist.name + (a.asset ? ` › ${a.asset.name}` : (a.gridAssets?.length ?? 0) > 0 ? ` › ${a.gridAssets!.length} assets` : "")}
           detail={(a) => {
             const n = a._count?.logs ?? 0;
             return `${n} filed round${n === 1 ? "" : "s"} kept`;

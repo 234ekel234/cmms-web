@@ -54,7 +54,7 @@ export default function WorkOrderLinks({ accountId, order, links, heading }: Pro
           </Link>
           {pm.checklistName && <> — {pm.checklistName}</>}
           <div className="tu-links-sub">
-            “{pm.question}” answered {pm.answer ?? "—"}{pm.remarks ? ` — ${pm.remarks}` : ""}
+            {pm.asset ? `${pm.asset.name}: ` : ""}“{pm.question}” answered {pm.answer ?? "—"}{pm.remarks ? ` — ${pm.remarks}` : ""}
           </div>
         </div>
       )}

@@ -36,7 +36,8 @@ import { isPhotoFile, shrinkPhoto } from "@/lib/reportPhotos";
  * pictures does not fill the phone.
  */
 
-export type OutboxItem = { itemId: string; answer: string; remarks: string | null };
+/** `assetId` on a grid round's cell; absent on an ordinary round. */
+export type OutboxItem = { itemId: string; assetId?: string | null; answer: string; remarks: string | null };
 export type OutboxFile = { name: string; type: string; blob: Blob };
 
 type Base = {
@@ -387,9 +388,13 @@ async function mergeIntoDraft(entry: OutboxRound, logId: string): Promise<Outcom
  * dropped — the server deletes whatever a save leaves out.
  */
 export function mergeAnswers(theirs: OutboxItem[], mine: OutboxItem[]): OutboxItem[] {
-  const ours = new Set(mine.map((i) => i.itemId));
+  // A cell is (question, asset) — on a grid one question is answered per asset.
+  const key = (i: OutboxItem) => `${i.itemId}:${i.assetId ?? ""}`;
+  const ours = new Set(mine.map(key));
   return [
-    ...theirs.filter((i) => !ours.has(i.itemId)).map((i) => ({ itemId: i.itemId, answer: i.answer, remarks: i.remarks ?? null })),
+    ...theirs
+      .filter((i) => !ours.has(key(i)))
+      .map((i) => ({ itemId: i.itemId, ...(i.assetId ? { assetId: i.assetId } : {}), answer: i.answer, remarks: i.remarks ?? null })),
     ...mine,
   ];
 }

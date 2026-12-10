@@ -79,6 +79,9 @@ type PMChecklistAssignment = {
   isActive: boolean;
   checklist: { id: string; name: string; frequency: string; intervalDays?: number | null };
   logs: PMLogLite[];
+  /** One row of a grid checklist covering several assets. */
+  isGrid?: boolean;
+  gridSize?: number;
 };
 
 const PRIORITY_CONFIG: Record<string, { label: string; cls: string }> = {
@@ -866,6 +869,7 @@ export default function AssetDetailPage() {
                   <div>
                     <p className="text-sm font-medium text-[var(--tu-text-heading)]">{pm.checklist.name}</p>
                     <p className="text-xs text-[var(--tu-text-subtle)] mt-0.5">
+                      {pm.isGrid ? `One of ${pm.gridSize} assets · ` : ""}
                       {last ? `Last done ${fmtDate(last.completedAt)}${last.isDraft ? " (draft)" : ""}` : "Never completed"}
                     </p>
                   </div>

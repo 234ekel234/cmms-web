@@ -15,6 +15,12 @@ describe("mergeAnswers", () => {
     expect(mergeAnswers([a("q1", "OK")], [a("q1", "NOT OK", "leak")])).toEqual([a("q1", "NOT OK", "leak")]);
   });
 
+  it("on a grid, the same question for another asset is another answer", () => {
+    const g = (itemId: string, assetId: string, answer: string) => ({ itemId, assetId, answer, remarks: null });
+    const merged = mergeAnswers([g("q1", "fe1", "OK"), g("q1", "fe2", "OK")], [g("q1", "fe2", "NOT OK")]);
+    expect(merged).toEqual([g("q1", "fe1", "OK"), g("q1", "fe2", "NOT OK")]);
+  });
+
   it("drops nothing when the draft is empty", () => {
     expect(mergeAnswers([], [a("q1", "OK")])).toEqual([a("q1", "OK")]);
   });

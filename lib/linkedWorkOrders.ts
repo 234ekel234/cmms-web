@@ -19,15 +19,16 @@ export type RaiseDraft = {
   priority?: string;
   category?: string | null;
 } & (
-  | { followsWorkOrderId: string; sourcePmLogId?: never; sourcePmItemId?: never }
-  | { sourcePmLogId: string; sourcePmItemId: string; followsWorkOrderId?: never }
+  | { followsWorkOrderId: string; sourcePmLogId?: never; sourcePmItemId?: never; sourcePmAssetId?: never }
+  // `sourcePmAssetId` on a grid round: the finding is a cell, question × asset.
+  | { sourcePmLogId: string; sourcePmItemId: string; sourcePmAssetId?: string; followsWorkOrderId?: never }
 );
 
 export type RaiseLink =
   | { label: string; followsWorkOrderId: string }
-  | { label: string; sourcePmLogId: string; sourcePmItemId: string };
+  | { label: string; sourcePmLogId: string; sourcePmItemId: string; sourcePmAssetId?: string };
 
-const FIELDS = ["label", "title", "description", "assetId", "priority", "category", "followsWorkOrderId", "sourcePmLogId", "sourcePmItemId"] as const;
+const FIELDS = ["label", "title", "description", "assetId", "priority", "category", "followsWorkOrderId", "sourcePmLogId", "sourcePmItemId", "sourcePmAssetId"] as const;
 
 export function raiseWorkOrderHref(accountId: string, draft: RaiseDraft): string {
   const q = new URLSearchParams({ raise: "1" });
@@ -50,7 +51,10 @@ export function readRaiseDraft(params: URLSearchParams): { fields: Partial<Recor
   const link: RaiseLink | null = fields.followsWorkOrderId
     ? { label, followsWorkOrderId: fields.followsWorkOrderId }
     : fields.sourcePmLogId && fields.sourcePmItemId
-    ? { label, sourcePmLogId: fields.sourcePmLogId, sourcePmItemId: fields.sourcePmItemId }
+    ? {
+        label, sourcePmLogId: fields.sourcePmLogId, sourcePmItemId: fields.sourcePmItemId,
+        ...(fields.sourcePmAssetId ? { sourcePmAssetId: fields.sourcePmAssetId } : {}),
+      }
     : null;
   return { fields, link };
 }
@@ -64,6 +68,8 @@ export type PmSource = {
   checklistName: string | null;
   scheduledDate: string;
   question: string;
+  /** On a grid round, the unit whose row held the finding. */
+  asset?: { id: string; name: string; assetCode?: string | null } | null;
   answer: string | null;
   remarks: string | null;
 };
@@ -101,14 +107,17 @@ export function followUpDraft(wo: {
 export function findingDraft(f: {
   logId: string; itemId: string; controlNumber: string; question: string; answer: string;
   remarks?: string | null; assetId?: string | null; assetName?: string | null;
+  /** True on a grid round: `assetId` is then the cell's asset and is part of the link. */
+  gridCell?: boolean;
 }): RaiseDraft {
   return {
-    label: `From checklist ${f.controlNumber} — ${f.question}: ${f.answer}`,
+    label: `From checklist ${f.controlNumber} — ${f.gridCell && f.assetName ? `${f.assetName}, ` : ""}${f.question}: ${f.answer}`,
     title: f.assetName ? `${f.assetName} — ${f.question}` : f.question,
     description: `Found on checklist ${f.controlNumber}: "${f.question}" answered ${f.answer}.${f.remarks ? ` Remark: ${f.remarks}` : ""}`,
     assetId: f.assetId ?? null,
     sourcePmLogId: f.logId,
     sourcePmItemId: f.itemId,
+    ...(f.gridCell && f.assetId ? { sourcePmAssetId: f.assetId } : {}),
   };
 }
 

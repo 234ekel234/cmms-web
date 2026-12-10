@@ -8,6 +8,7 @@ import { frequencyMeta } from "@/lib/maintenancePlans";
 import { CUSTOM_DAYS } from "@/lib/pmPeriod";
 import WorkLocationSelect, { placeForAsset } from "@/components/WorkLocationSelect";
 import type { AssetLocationRef } from "@/lib/assetLocations";
+import GridAssetPicker, { MAX_GRID_ROWS } from "@/components/GridAssetPicker";
 
 type PMChecklist = {
   id: string;
@@ -21,6 +22,7 @@ type Asset = {
   id: string;
   name: string;
   category: string;
+  assetCode?: string | null;
   isArchived: boolean;
   location?: AssetLocationRef | null;
 };
@@ -47,6 +49,10 @@ export default function AssignChecklistPage() {
     setLocationId((cur) => placeForAsset(assets, id, cur));
   }
   const [assetSearch, setAssetSearch] = useState("");
+  // One asset (or none), or a grid: several assets down the side, the
+  // checklist's questions across, one round covering them all.
+  const [mode, setMode] = useState<"single" | "grid">("single");
+  const [gridIds, setGridIds] = useState<string[]>([]);
   // Where an "every N days" checklist's cycle starts on this site. Today by
   // default; calendar frequencies ignore it.
   const [startDate, setStartDate] = useState(() => {
@@ -86,7 +92,7 @@ export default function AssignChecklistPage() {
     try {
       await api.post(`/accounts/${accountId}/pm-checklists`, {
         checklistId: selectedChecklist.id,
-        assetId: selectedAssetId || undefined,
+        ...(mode === "grid" ? { assetIds: gridIds } : { assetId: selectedAssetId || undefined }),
         locationId: locationId || undefined,
         ...(isCustom && startDate ? { startDate } : {}),
       });
@@ -116,7 +122,7 @@ export default function AssignChecklistPage() {
         <div>
           <h2 className="text-lg font-bold text-[var(--tu-text-heading)]">Assign Checklist</h2>
           <p className="text-xs text-[var(--tu-text-subtle)] mt-0.5">
-            Pick a PM template and optionally link it to an asset
+            Pick a PM template, then one asset, several in a grid, or none
           </p>
         </div>
       </div>
@@ -217,9 +223,33 @@ export default function AssignChecklistPage() {
           <div className="lg:col-span-2 space-y-4">
             {/* Asset picker */}
             <div className="bg-[var(--tu-bg-surface)] rounded-xl border border-[var(--tu-border)] shadow-sm p-4">
-              <p className="text-xs font-bold text-[var(--tu-text-subtle)] uppercase tracking-wide mb-3">
-                Link to Asset <span className="text-[var(--tu-text-disabled)] font-normal normal-case">(optional)</span>
+              <p className="text-xs font-bold text-[var(--tu-text-subtle)] uppercase tracking-wide mb-2">
+                Assets
               </p>
+              <div role="radiogroup" aria-label="What the checklist covers" className="grid grid-cols-2 gap-1 p-1 mb-3 rounded-lg bg-[var(--tu-bg-secondary)]">
+                {([["single", "One asset or none"], ["grid", "Several (grid)"]] as const).map(([m, label]) => (
+                  <button
+                    key={m}
+                    type="button"
+                    role="radio"
+                    aria-checked={mode === m}
+                    onClick={() => setMode(m)}
+                    className={`px-2 py-1.5 rounded-md text-xs font-semibold cursor-pointer transition-colors ${
+                      mode === m ? "bg-[var(--tu-bg-surface)] text-[var(--tu-text-heading)] shadow-sm" : "text-[var(--tu-text-subtle)] hover:text-[var(--tu-text-body)]"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {mode === "grid" ? (
+                <>
+                  <p className="text-xs text-[var(--tu-text-subtle)] mb-2">
+                    Each round answers every question for every asset picked here. You can change the list later.
+                  </p>
+                  <GridAssetPicker assets={assets} value={gridIds} onChange={setGridIds} />
+                </>
+              ) : (<>
               <input
                 type="text"
                 placeholder="Search assets…"
@@ -254,6 +284,7 @@ export default function AssignChecklistPage() {
                   </button>
                 ))}
               </div>
+              </>)}
             </div>
 
             {/* Summary card */}
@@ -295,7 +326,11 @@ export default function AssignChecklistPage() {
                   </div>
                   <div className="flex justify-between text-sm">
                     <span className="text-[var(--tu-text-subtle)]">Asset</span>
-                    <span className="text-[var(--tu-text-heading)]">{selectedAsset ? selectedAsset.name : "General"}</span>
+                    <span className="text-[var(--tu-text-heading)]">
+                      {mode === "grid"
+                        ? `Grid of ${gridIds.length} asset${gridIds.length === 1 ? "" : "s"}`
+                        : selectedAsset ? selectedAsset.name : "General"}
+                    </span>
                   </div>
                   <div className="pt-1">
                     <label htmlFor="pm-location" className="block text-sm text-[var(--tu-text-subtle)] mb-1">Location</label>
@@ -322,7 +357,7 @@ export default function AssignChecklistPage() {
               </Link>
               <button
                 onClick={handleAssign}
-                disabled={!selectedChecklist || submitting}
+                disabled={!selectedChecklist || submitting || (mode === "grid" && (gridIds.length === 0 || gridIds.length > MAX_GRID_ROWS))}
                 className="flex-1 bg-[var(--tu-fill-brand)] text-white px-4 py-2.5 rounded-lg text-sm font-semibold hover:bg-[var(--tu-fill-brand-strong)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
               >
                 {submitting ? "Assigning…" : "Assign"}
