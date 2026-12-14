@@ -1108,7 +1108,7 @@ export default function ChecklistFormPage() {
                     key={item.id}
                     className={`flex flex-wrap sm:flex-nowrap items-center px-4 py-3 border-b border-[var(--tu-border)] last:border-0 ${ii % 2 === 1 ? "bg-[var(--tu-bg-secondary)]/50" : ""}`}
                   >
-                    <div className="basis-full sm:basis-auto sm:flex-1 sm:pr-4 mb-2 sm:mb-0">
+                    <div className="basis-full sm:basis-0 sm:flex-1 sm:pr-4 mb-2 sm:mb-0">
                       <p className="text-sm text-[var(--tu-text-heading)]">{ii + 1}. {item.label}</p>
                       {!editable && state.answeredAt && (
                         <p className="text-xs text-[var(--tu-text-subtle)] mt-0.5">Answered {fmtTime(state.answeredAt)}</p>
@@ -1163,7 +1163,7 @@ export default function ChecklistFormPage() {
                         </button>
                       </div>
                     ))}
-                    <div className="basis-full sm:basis-auto sm:flex-1 sm:pl-4 mt-1 sm:mt-0">
+                    <div className="basis-full sm:basis-0 sm:flex-1 sm:pl-4 mt-1 sm:mt-0">
                       {editable ? (
                         <input
                           type="text"
